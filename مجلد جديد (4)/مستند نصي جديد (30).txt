@@ -1,0 +1,28 @@
+from feedback_store import FeedbackStore
+
+class Orchestrator:
+    def __init__(self, config: EngagementConfig, output_dir: str = "output",
+                 feedback_db_path: str = "feedback_store.db"):   # ← جديد، مسار مشترك خارج output/
+        # ... نفس الكود السابق ...
+        self.feedback_store = FeedbackStore(feedback_db_path)   # ← جديد
+
+    def stage_knowledge_graph(self):
+        stage_header(3, 5, "بناء قاعدة المعرفة وتوليد الفرضيات")
+        kg = KnowledgeGraph(self.db_path)
+        # ... نفس كود الاستيراد السابق ...
+        hypotheses = kg.generate_hypotheses(feedback_store=self.feedback_store)  # ← تعديل هنا
+        kg.close()
+        ok(f"تم توليد {len(hypotheses)} فرضية")
+        return hypotheses
+
+    def stage_validation(self):
+        # ...
+        agent = ValidationAgent(self.db_path, self.engine, self.crawler, role_credentials,
+                                 feedback_store=self.feedback_store,        # ← جديد
+                                 engagement_id=self.config.engagement_id)    # ← جديد
+        # ...
+
+    def run_full_pipeline(self, skip_validation: bool = False):
+        # ... نفس الكود ...
+        self.feedback_store.print_learning_report()   # ← جديد، في نهاية الدورة
+        self.feedback_store.close()

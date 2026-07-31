@@ -1,0 +1,38 @@
+from feedback_store import FeedbackStore   # ← أضف في أعلى الملف
+
+class ValidationAgent:
+    def __init__(self, db_path: str, policy_engine: PolicyEngine,
+                 crawler: AuthenticatedCrawler,
+                 role_credentials: dict[str, Credential],
+                 feedback_store: Optional[FeedbackStore] = None,   # ← جديد
+                 engagement_id: str = "unknown"):                   # ← جديد
+        # ... نفس الكود السابق ...
+        self.feedback_store = feedback_store
+        self.engagement_id = engagement_id
+
+    def _persist_verdict(self, verdict: ValidationVerdict, hypothesis_id: int):
+        status_map = {"confirmed": "validated", "rejected": "rejected",
+                      "needs_human": "needs_human_review", "inconclusive": "needs_human_review"}
+        self.conn.execute(
+            "UPDATE hypotheses SET status = ?, confidence = ? WHERE id = ?",
+            (status_map.get(verdict.verdict, "needs_human_review"), verdict.new_confidence, hypothesis_id)
+        )
+        self.conn.execute(
+            """INSERT INTO validation_evidence (hypothesis_id, verdict, details, created_at)
+               VALUES (?, ?, ?, ?)""",
+            (hypothesis_id, verdict.verdict,
+             json.dumps({**verdict.details, "evidence_snippets": verdict.evidence_snippets}, ensure_ascii=False),
+             time.time())
+        )
+        self.conn.commit()
+
+        # ---- جديد: تغذية مخزن التعلّم المركزي ----
+        if self.feedback_store is not None:
+            h_row = self.conn.execute("SELECT h_type, target FROM hypotheses WHERE id = ?",
+                                       (hypothesis_id,)).fetchone()
+            if h_row:
+                self.feedback_store.record_system_verdict(
+                    engagement_id=self.engagement_id, hypothesis_id=hypothesis_id,
+                    h_type=h_row["h_type"], target=h_row["target"],
+                    verdict=verdict.verdict, source_agent="ValidationAgent",
+                )

@@ -1,0 +1,85 @@
+    def discover(self, start_paths: list[str], session: Optional[Session] = None,
+                 role_name: str = "discovery") -> None:
+        queue = deque(start_paths)
+        visited = set()
+        count = 0
+
+        while queue and count < self.max_pages:
+            path = queue.popleft()
+            norm = self._normalize(path)
+            if norm in visited:
+                continue
+            visited.add(norm)
+
+            full_url = f"{self.scheme}://{self.host}{path}"
+            allowed, reason = self._check_policy(ActionType.HTTP_REQUEST_SAFE, full_url, f"Crawl {path}")
+            if not allowed:
+                continue
+
+            status, headers, data = self._raw_request("GET", path, session=session)  # ← تغيير هنا
+            count += 1
+
+            record = self.pages.setdefault(norm, PageRecord(url=norm))
+            if status is None:
+                continue
+
+            record.status_by_role[role_name] = status
+            record.content_length_by_role[role_name] = len(data)
+            if norm not in self.discovered_order:
+                self.discovered_order.append(norm)
+
+            content_type = self._get_header(headers, "Content-Type", "")
+            if "text/html" in content_type or "<html" in data.lower():
+                title_match = TITLE_RE.search(data)
+                if title_match:
+                    record.title = title_match.group(1).strip()[:150]
+
+                parser = PageParser()
+                try:
+                    parser.feed(data)
+                except Exception:
+                    pass
+
+                for href in parser.links:
+                    new_path = self._resolve_same_host(path, href)
+                    if new_path and self._normalize(new_path) not in visited:
+                        queue.append(new_path)
+
+                for form in parser.forms:
+                    action_path = self._resolve_same_host(path, form["action"]) or path
+                    record.forms.append(FormInfo(action=action_path, method=form["method"],
+                                                  inputs=form["inputs"]))
+
+                for src in parser.scripts_src:
+                    script_path = self._resolve_same_host(path, src)
+                    if script_path and script_path.endswith(".js"):
+                        self._fetch_and_scan_script(script_path, session, record)  # ← تغيير هنا
+
+                script_text = "\n".join(parser.script_data)
+                record.api_endpoints_found.extend(self._extract_api_endpoints(script_text))
+                record.api_endpoints_found = sorted(set(record.api_endpoints_found))
+
+        print(f"  📄 تمت زيارة {len(visited)} صفحة تحت دور '{role_name}'")
+
+    def _fetch_and_scan_script(self, script_path: str, session: Optional[Session], record: PageRecord):
+        target = f"{self.scheme}://{self.host}{script_path}"
+        allowed, _ = self._check_policy(ActionType.HTTP_REQUEST_SAFE, target, "Fetch JS for endpoint extraction")
+        if not allowed:
+            return
+        status, _, data = self._raw_request("GET", script_path, session=session)  # ← تغيير هنا
+        if status == 200:
+            record.api_endpoints_found.extend(self._extract_api_endpoints(data))
+            record.api_endpoints_found = sorted(set(record.api_endpoints_found))
+
+    def replay_for_role(self, role_name: str, session: Session) -> None:
+        print(f"  🔁 إعادة فحص {len(self.discovered_order)} رابط بصلاحية: {role_name}")
+        for norm_url in list(self.discovered_order):
+            target = f"{self.scheme}://{self.host}{norm_url}"
+            allowed, _ = self._check_policy(ActionType.HTTP_REQUEST_SAFE, target, f"Replay for {role_name}")
+            if not allowed:
+                continue
+            status, _, data = self._raw_request("GET", norm_url, session=session)  # ← تغيير هنا
+            record = self.pages.get(norm_url)
+            if record and status is not None:
+                record.status_by_role[role_name] = status
+                record.content_length_by_role[role_name] = len(data)

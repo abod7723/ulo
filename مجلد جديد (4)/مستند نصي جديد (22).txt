@@ -1,0 +1,4 @@
+echo "vault.key" >> .gitignore
+echo "vault.salt" >> .gitignore
+echo "*.db" >> .gitignore
+echo "output/" >> .gitignore

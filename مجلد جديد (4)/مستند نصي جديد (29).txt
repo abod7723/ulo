@@ -1,0 +1,22 @@
+    def __init__(self, db_path: str, policy_engine: PolicyEngine,
+                 crawler: AuthenticatedCrawler, role_credentials: dict[str, Credential],
+                 feedback_store: Optional[FeedbackStore] = None,   # ← جديد
+                 engagement_id: str = "unknown"):                   # ← جديد
+        # ... نفس الكود السابق ...
+        self.feedback_store = feedback_store
+        self.engagement_id = engagement_id
+
+    def _persist(self, finding: IDORFinding):
+        cur = self.conn.execute(...)  # نفس الكود السابق
+        hypothesis_id = cur.lastrowid
+        self.conn.execute(...)  # نفس الكود السابق
+        self.conn.commit()
+
+        # ---- جديد ----
+        if self.feedback_store is not None:
+            system_verdict = "confirmed" if finding.status == "validated" else "rejected"
+            self.feedback_store.record_system_verdict(
+                engagement_id=self.engagement_id, hypothesis_id=hypothesis_id,
+                h_type=finding.h_type, target=finding.target, verdict=system_verdict,
+                source_agent="IDORAgent",
+            )

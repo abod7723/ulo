@@ -1,0 +1,26 @@
+from feedback_store import FeedbackStore   # ← أضف في أعلى الملف
+
+    def generate_hypotheses(self, feedback_store: Optional[FeedbackStore] = None) -> list[Hypothesis]:
+        self.conn.execute("DELETE FROM hypotheses")
+        self.conn.commit()
+
+        hypotheses = []
+        hypotheses += self._find_broken_access_control()
+        hypotheses += self._find_hidden_endpoints()
+        hypotheses += self._find_privilege_inversion()
+        hypotheses += self._find_unprotected_high_risk_assets()
+
+        # ---- جديد: تعديل الثقة بناءً على التعلّم التراكمي ----
+        if feedback_store is not None:
+            for h in hypotheses:
+                adjusted, explanation = feedback_store.adjust_confidence(h.h_type, h.confidence)
+                if adjusted != h.confidence:
+                    print(f"  🧠 {h.h_type}: {explanation}")
+                    h.confidence = adjusted
+
+        for h in hypotheses:
+            self._save_hypothesis(h)
+        self.conn.commit()
+
+        print(f"🧠 تم توليد {len(hypotheses)} فرضية وحفظها في قاعدة البيانات")
+        return hypotheses

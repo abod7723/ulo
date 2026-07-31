@@ -1,0 +1,24 @@
+from auth_session import Session, ANONYMOUS_SESSION
+
+    def _get_session_for_role(self, role_name: str) -> Optional[Session]:
+        if role_name == "anonymous":
+            return ANONYMOUS_SESSION
+        if role_name in self._session_cache:
+            return self._session_cache[role_name]
+        credential = self.role_credentials.get(role_name)
+        if not credential:
+            return None
+        session = self.crawler.login(credential)
+        if session is not None:
+            self._session_cache[role_name] = session
+        return session
+
+    def _fetch(self, path: str, session: Optional[Session]) -> tuple[Optional[int], str]:
+        target = f"{self.crawler.scheme}://{self.crawler.host}{path}"
+        action = Action(agent_name=self.AGENT_NAME, action_type=ActionType.HTTP_REQUEST_SAFE,
+                         target=target, description=f"Secrets scan fetch: {path}")
+        decision = self.engine.evaluate(action)
+        if decision.decision != Decision.ALLOW:
+            return None, ""
+        status, _, body = self.crawler._raw_request("GET", path, session=session)  # ← تغيير هنا
+        return status, body if isinstance(body, str) else ""

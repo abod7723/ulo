@@ -1,0 +1,20 @@
+    def run(self, start_paths: list[str], credentials: list[Credential]) -> None:
+        print(f"🕷️  بدء الزحف المصادق عليه على: {self.host}")
+        print("=" * 70)
+
+        if credentials:
+            primary = credentials[0]
+            primary_session = self.login(primary)
+            self.discover(start_paths, session=primary_session, role_name=primary.role_name)
+
+            for cred in credentials[1:]:
+                role_session = self.login(cred)
+                if role_session is not None:
+                    self.replay_for_role(cred.role_name, role_session)
+
+            self.replay_for_role("anonymous", ANONYMOUS_SESSION)
+        else:
+            self.discover(start_paths, session=None, role_name="anonymous")
+
+        print("=" * 70)
+        print(f"✅ انتهى الزحف. إجمالي الصفحات المكتشفة: {len(self.pages)}")

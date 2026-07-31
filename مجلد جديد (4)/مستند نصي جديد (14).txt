@@ -1,0 +1,90 @@
+    def login(self, credential: Credential) -> Optional[Session]:
+        allowed, reason = self._check_policy(
+            ActionType.AUTH_TEST, self.host, f"Login attempt for role '{credential.role_name}'"
+        )
+        if not allowed:
+            print(f"  ⛔ تسجيل الدخول مرفوض للدور {credential.role_name}: {reason}")
+            return None
+
+        session = Session(role_name=credential.role_name)
+
+        # ---- الخطوة 1 (اختيارية): جلب صفحة تحتوي CSRF Token قبل تسجيل الدخول ----
+        if credential.csrf_fetch_url:
+            parsed = urlparse(credential.csrf_fetch_url)
+            csrf_path = parsed.path or "/"
+
+            allowed, _ = self._check_policy(
+                ActionType.HTTP_REQUEST_SAFE, credential.csrf_fetch_url, "Fetch CSRF token page"
+            )
+            if not allowed:
+                print(f"  ⛔ جلب صفحة CSRF مرفوض للدور {credential.role_name}")
+                return None
+
+            status, headers, body = self._raw_request("GET", csrf_path)
+            if status is None:
+                print(f"  ⚠️ تعذر جلب صفحة CSRF: {body}")
+                return None
+
+            # نحتفظ بأي Cookie ظهرت في هذه المرحلة (بعض الأنظمة تربط CSRF بجلسة مبدئية)
+            session.cookies.update(self._extract_cookies(headers))
+
+            csrf_value = extract_csrf_token(body, credential.csrf_field_name or "csrf_token")
+            if not csrf_value:
+                print(f"  ⚠️ لم يتم العثور على CSRF Token في {credential.csrf_fetch_url}")
+            else:
+                session.csrf_token = csrf_value
+                session.csrf_header_name = credential.csrf_header_name
+                print(f"  🔑 تم استخراج CSRF token بنجاح لدور {credential.role_name}")
+
+        # ---- الخطوة 2: بناء طلب تسجيل الدخول (form أو JSON) ----
+        parsed = urlparse(credential.login_url)
+        login_path = parsed.path or "/"
+
+        fields = {credential.username_field: credential.username,
+                  credential.password_field: credential.password}
+        fields.update(credential.extra_fields)
+        if session.csrf_token and credential.csrf_field_name and not credential.csrf_header_name:
+            # بعض الأنظمة تتوقع الـ CSRF ضمن جسم الطلب نفسه وليس كـ header
+            fields[credential.csrf_field_name] = session.csrf_token
+
+        extra_login_headers = {}
+        if credential.auth_type == "json":
+            body_str = json.dumps(fields)
+            extra_login_headers["Content-Type"] = "application/json"
+        else:
+            body_str = urlencode(fields)
+            extra_login_headers["Content-Type"] = "application/x-www-form-urlencoded"
+
+        if session.csrf_token and session.csrf_header_name:
+            extra_login_headers[session.csrf_header_name] = session.csrf_token
+        if session.cookies:
+            extra_login_headers["Cookie"] = "; ".join(f"{k}={v}" for k, v in session.cookies.items())
+
+        status, headers, data = self._raw_request(
+            "POST", login_path, body=body_str, extra_headers=extra_login_headers
+        )
+
+        if status is None:
+            print(f"  ⚠️ خطأ اتصال أثناء تسجيل الدخول: {data}")
+            return None
+
+        if credential.failure_indicator and credential.failure_indicator.lower() in data.lower():
+            print(f"  ❌ فشل تسجيل الدخول للدور {credential.role_name} (تم رصد مؤشر فشل)")
+            return None
+
+        # ---- الخطوة 3: استخراج نتيجة الجلسة (Cookie و/أو Bearer Token) ----
+        new_cookies = self._extract_cookies(headers)
+        session.cookies.update(new_cookies)
+
+        if credential.token_response_field:
+            token = extract_json_field(data, credential.token_response_field)
+            if token:
+                session.bearer_token = token
+
+        if session.is_empty():
+            print(f"  ⚠️ لا توجد Cookies ولا Bearer Token بعد تسجيل الدخول (status={status})")
+            return None
+
+        auth_method = "Bearer Token" if session.bearer_token else "Cookie Session"
+        print(f"  ✅ دخول ناجح: '{credential.role_name}' عبر {auth_method} (status={status})")
+        return session

@@ -1,0 +1,43 @@
+"""
+تعديلات على config_loader.py
+"""
+
+from secrets_vault import VaultKeyManager, SecretsVault, ConfigCrypto
+
+
+def load_config(path: str, key_file: str = "vault.key") -> EngagementConfig:
+    file_path = Path(path)
+    if not file_path.exists():
+        print(f"❌ ملف الإعدادات غير موجود: {path}")
+        sys.exit(1)
+
+    with open(file_path, "r", encoding="utf-8") as f:
+        raw = json.load(f)
+
+    required = ["engagement_id", "target_domain", "app_host"]
+    missing = [k for k in required if k not in raw]
+    if missing:
+        print(f"❌ حقول مطلوبة مفقودة في ملف الإعدادات: {missing}")
+        sys.exit(1)
+
+    # ---- فك تشفير الحقول الحساسة في الذاكرة فقط (جديد) ----
+    credentials = raw.get("credentials", [])
+    has_encrypted = any(
+        SecretsVault.is_encrypted(c.get("password", "")) or
+        SecretsVault.is_encrypted(c.get("username", ""))
+        for c in credentials
+    )
+
+    if has_encrypted:
+        try:
+            manager = VaultKeyManager(key_file)
+            key = manager.load_key_file()
+            vault = SecretsVault(key)
+            crypto = ConfigCrypto(vault)
+            raw = crypto.decrypt_config_in_memory(raw)
+            print("🔓 تم فك تشفير بيانات الاعتماد في الذاكرة بنجاح")
+        except (FileNotFoundError, ValueError) as e:
+            print(f"❌ فشل فك تشفير بيانات الاعتماد: {e}")
+            sys.exit(1)
+
+    return EngagementConfig(**raw)

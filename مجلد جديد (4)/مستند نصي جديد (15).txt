@@ -1,0 +1,44 @@
+    def _raw_request(self, method: str, path: str, session: Optional[Session] = None,
+                      cookies: Optional[dict] = None, body: Optional[str] = None,
+                      extra_headers: Optional[dict] = None):
+        headers = {"User-Agent": self.user_agent, "Accept": "*/*", "Connection": "close"}
+
+        # أولوية: Session كامل > cookies قديمة (توافقية للخلف) > لا شيء
+        if session is not None:
+            headers.update(session.build_headers())
+        elif cookies:
+            headers["Cookie"] = "; ".join(f"{k}={v}" for k, v in cookies.items())
+
+        if extra_headers:
+            headers.update(extra_headers)   # قد تتضمن Content-Type لطلب POST
+
+        if body is not None and "Content-Type" not in headers:
+            headers["Content-Type"] = "application/x-www-form-urlencoded"
+        if body is not None:
+            headers["Content-Length"] = str(len(body))
+
+        start_time = time.time()
+        target_url = f"{self.scheme}://{self.host}{path}"
+
+        try:
+            if self.scheme == "https":
+                ctx = ssl._create_unverified_context()
+                conn = http.client.HTTPSConnection(self.host, self.port, timeout=self.timeout, context=ctx)
+            else:
+                conn = http.client.HTTPConnection(self.host, self.port, timeout=self.timeout)
+
+            conn.request(method, path, body=body, headers=headers)
+            resp = conn.getresponse()
+            status = resp.status
+            resp_headers = resp.getheaders()
+            data = resp.read(300_000).decode(errors="ignore")
+            conn.close()
+
+            latency_ms = (time.time() - start_time) * 1000
+            self.engine.record_outcome(target_url, status, latency_ms)
+
+            return status, resp_headers, data
+        except Exception as e:
+            latency_ms = (time.time() - start_time) * 1000
+            self.engine.record_outcome(target_url, None, latency_ms, error=str(e))
+            return None, [], f"__ERROR__:{e}"

@@ -1,0 +1,34 @@
+    def _raw_request(self, method: str, path: str, cookies: Optional[dict] = None,
+                      body: Optional[str] = None):
+        headers = {"User-Agent": self.user_agent, "Accept": "*/*", "Connection": "close"}
+        if cookies:
+            headers["Cookie"] = "; ".join(f"{k}={v}" for k, v in cookies.items())
+        if body is not None:
+            headers["Content-Type"] = "application/x-www-form-urlencoded"
+            headers["Content-Length"] = str(len(body))
+
+        start_time = time.time()          # ← جديد
+        target_url = f"{self.scheme}://{self.host}{path}"
+
+        try:
+            if self.scheme == "https":
+                ctx = ssl._create_unverified_context()
+                conn = http.client.HTTPSConnection(self.host, self.port, timeout=self.timeout, context=ctx)
+            else:
+                conn = http.client.HTTPConnection(self.host, self.port, timeout=self.timeout)
+
+            conn.request(method, path, body=body, headers=headers)
+            resp = conn.getresponse()
+            status = resp.status
+            resp_headers = resp.getheaders()
+            data = resp.read(300_000).decode(errors="ignore")
+            conn.close()
+
+            latency_ms = (time.time() - start_time) * 1000       # ← جديد
+            self.engine.record_outcome(target_url, status, latency_ms)  # ← جديد
+
+            return status, resp_headers, data
+        except Exception as e:
+            latency_ms = (time.time() - start_time) * 1000       # ← جديد
+            self.engine.record_outcome(target_url, None, latency_ms, error=str(e))  # ← جديد
+            return None, [], f"__ERROR__:{e}"

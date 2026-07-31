@@ -1,0 +1,22 @@
+    def probe(self, host: str, scheme: str, port: int, engine=None) -> HTTPResult:  # ← أضف engine
+        result = HTTPResult(scheme=scheme)
+        target_url = f"{scheme}://{host}:{port}"
+        start_time = time.time()
+        try:
+            # ... نفس الكود الموجود ...
+            conn.close()
+
+            if engine:  # ← جديد
+                latency_ms = (time.time() - start_time) * 1000
+                engine.record_outcome(target_url, result.status_code, latency_ms)
+
+        except ssl.SSLError as e:
+            result.error = f"SSL error: {e}"
+            if engine:
+                engine.record_outcome(target_url, None, (time.time()-start_time)*1000, error=str(e))
+        except (http.client.HTTPException, ConnectionRefusedError, OSError, TimeoutError) as e:
+            result.error = f"Connection error: {e}"
+            if engine:
+                engine.record_outcome(target_url, None, (time.time()-start_time)*1000, error=str(e))
+
+        return result
